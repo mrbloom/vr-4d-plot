@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>4D Animated Particle Plot with VR</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', sans-serif;
+            background-color: #111;
+            color: #fff;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            padding: 15px 20px;
+            background-color: rgba(0, 0, 0, 0.7);
+            border-radius: 15px;
+            max-width: 420px;
+            box-sizing: border-box;
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
+        }
+        h1, h2 {
+            margin: 0 0 10px 0;
+            padding-bottom: 5px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+        }
+        h1 { font-size: 1.5em; }
+        h2 { font-size: 1.2em; margin-top: 20px;}
+        .controls {
+            display: grid;
+            grid-template-columns: 100px 1fr;
+            gap: 5px 10px;
+            align-items: center;
+        }
+        label {
+            font-weight: bold;
+        }
+        input[type="range"] {
+            width: 100%;
+            accent-color: #4a90e2;
+        }
+        #vr-button {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            z-index: 1000;
+        }
+        #function-container p {
+            font-size: 0.9em;
+            margin: 0 0 5px 0;
+        }
+        .function-input {
+            width: 100%;
+            box-sizing: border-box;
+            background: rgba(0,0,0,0.4);
+            color: #eee;
+            border: 1px solid rgba(255,255,255,0.3);
+            border-radius: 8px;
+            padding: 10px;
+            font-family: monospace;
+            margin-bottom: 5px;
+        }
+        #apply-function {
+            background-color: #4a90e2;
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 10px;
+            transition: background-color 0.2s;
+        }
+        #apply-function:hover {
+            background-color: #357abd;
+        }
+        #function-status {
+            margin-left: 10px;
+            font-size: 0.9em;
+        }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="info">
+        <h1>4D Particle Plot</h1>
+        <div class="controls">
+            <label for="kx">Param kx</label>
+            <input type="range" id="kx" min="0.1" max="10" step="0.1" value="2.0">
+            
+            <label for="ky">Param ky</label>
+            <input type="range" id="ky" min="0.1" max="10" step="0.1" value="2.0">
+
+            <label for="kz">Param kz</label>
+            <input type="range" id="kz" min="0.1" max="10" step="0.1" value="2.0">
+
+            <label for="speed">Time Speed</label>
+            <input type="range" id="speed" min="0.0" max="0.05" step="0.001" value="0.01">
+        </div>
+
+        <div id="function-container">
+            <h2>4D Expression (z & color)</h2>
+            <p>Enter a single expression for Z and color, using <strong>x, y, z, t, params</strong>. Example: `Math.sin(x - t) + Math.cos(y) + z * 0.1`</p>
+            <input type="text" id="fourd-function-input" class="function-input">
+
+            <button id="apply-function">Apply Function</button>
+            <span id="function-status"></span>
+        </div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+        let camera, scene, renderer, controls;
+        let points;
+        let time = 0;
+        let fourDFunction;
+
+        // Parameters accessible in user-defined functions
+        const params = {
+            kx: 2.0,
+            ky: 2.0,
+            kz: 2.0,
+            speed: 0.01
+        };
+
+        // Grid parameters for the surface
+        const GRID_SIZE = 128; // Denser grid for a more surface-like look
+        const PARTICLE_COUNT = GRID_SIZE * GRID_SIZE;
+        const GRID_SCALE = 10; // The overall size of the surface
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(5, 5, 12);
+
+            const canvas = document.createElement('canvas');
+            document.body.appendChild(canvas);
+            renderer = new THREE.WebGLRenderer({ antialias: true, canvas: canvas });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.xr.enabled = true;
+
+            const vrButton = VRButton.createButton(renderer);
+            vrButton.id = 'vr-button';
+            document.body.appendChild(vrButton);
+
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+
+            scene.add(new THREE.AmbientLight(0x606060));
+            
+            setupFunctionEditor();
+            createParticleSystem();
+
+            window.addEventListener('resize', onWindowResize);
+            document.getElementById('kx').addEventListener('input', e => params.kx = parseFloat(e.target.value));
+            document.getElementById('ky').addEventListener('input', e => params.ky = parseFloat(e.target.value));
+            document.getElementById('kz').addEventListener('input', e => params.kz = parseFloat(e.target.value));
+            document.getElementById('speed').addEventListener('input', e => params.speed = parseFloat(e.target.value));
+            document.getElementById('apply-function').addEventListener('click', updateFunctions);
+        }
+
+        function setupFunctionEditor() {
+            const fourdInput = document.getElementById('fourd-function-input');
+            
+            // A simplified default expression
+            const defaultFourDExpression = `2 * (Math.sin(params.kx * x - t) + Math.cos(params.ky * y - t)) / 2`;
+            
+            fourdInput.value = defaultFourDExpression;
+            
+            updateFunctions(); // Compile default functions on startup
+        }
+
+        function updateFunctions() {
+            const fourdExpression = document.getElementById('fourd-function-input').value;
+            const statusEl = document.getElementById('function-status');
+            
+            try {
+                // Wrap the user's expression in a return statement to create a function
+                const newFourDFunc = new Function('x', 'y', 'z', 't', 'params', `return ${fourdExpression};`);
+                
+                // Test run functions to catch runtime errors
+                newFourDFunc(0, 0, 0, 0, params);
+
+                fourDFunction = newFourDFunc;
+                statusEl.textContent = 'Applied!';
+                statusEl.style.color = '#4caf50';
+            } catch (e) {
+                console.error("Invalid function provided:", e);
+                statusEl.textContent = `Error: ${e.message}`;
+                statusEl.style.color = '#f44336';
+            }
+        }
+
+        function createParticleSystem() {
+            const positions = new Float32Array(PARTICLE_COUNT * 3);
+            const colors = new Float32Array(PARTICLE_COUNT * 3);
+
+            let i = 0;
+            const halfGrid = (GRID_SIZE - 1) / 2;
+
+            for (let ix = 0; ix < GRID_SIZE; ix++) {
+                for (let iy = 0; iy < GRID_SIZE; iy++) {
+                    const x = (ix - halfGrid) / GRID_SIZE * GRID_SCALE;
+                    const y = (iy - halfGrid) / GRID_SIZE * GRID_SCALE;
+
+                    positions[i * 3] = x;
+                    positions[i * 3 + 1] = y;
+                    // Z will be calculated in the update loop
+                    positions[i * 3 + 2] = 0; 
+                    i++;
+                }
+            }
+
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const material = new THREE.PointsMaterial({
+                size: 0.07,
+                vertexColors: true,
+                sizeAttenuation: true
+            });
+
+            points = new THREE.Points(geometry, material);
+            scene.add(points);
+        }
+
+        function updateParticles() {
+            if (!points || !fourDFunction) return;
+
+            const positions = points.geometry.attributes.position.array;
+            const colors = points.geometry.attributes.color.array;
+            const color = new THREE.Color();
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const x = positions[i * 3];
+                const y = positions[i * 3 + 1];
+
+                // 1. Calculate the base value for Z using x, y, and t
+                const z = fourDFunction(x, y, 0, time, params);
+                positions[i * 3 + 2] = z;
+
+                // 2. Calculate the color value using the newly computed z, as well as x, y, and t
+                const value4D = fourDFunction(x, y, z, time, params);
+
+                // Map the 4D value to a hue (0.0 = red, 0.7 = blue)
+                // Normalize the value to a [0, 1] range to map to color.
+                const normalizedValue = (Math.sin(value4D) + 1) / 2;
+                color.setHSL(Math.max(0, Math.min(1, normalizedValue)) * 0.7, 1.0, 0.5);
+
+                colors[i * 3] = color.r;
+                colors[i * 3 + 1] = color.g;
+                colors[i * 3 + 2] = color.b;
+            }
+            
+            // Tell three.js that attributes need to be updated on the GPU
+            points.geometry.attributes.position.needsUpdate = true;
+            points.geometry.attributes.color.needsUpdate = true;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            renderer.setAnimationLoop(() => {
+                time += params.speed;
+                updateParticles();
+                controls.update();
+                renderer.render(scene, camera);
+            });
+        }
+    </script>
+</body>
+</html>
